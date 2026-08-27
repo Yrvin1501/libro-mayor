@@ -1,0 +1,752 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Libro Mayor · Alquileres y Finanzas</title>
+<meta name="description" content="Gestión de alquileres por cobrar y registro de egresos, sincronizado con Firebase.">
+<meta name="theme-color" content="#10574B">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Libro Mayor">
+
+<!-- Icono simple embebido (sello circular) -->
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='48' fill='%23F1EFE4' stroke='%2310574B' stroke-width='4'/%3E%3Ctext x='50' y='63' font-size='46' text-anchor='middle' fill='%2310574B' font-family='Georgia,serif'%3E%24%3C/text%3E%3C/svg%3E">
+
+<!-- Manifest embebido (data URI) para instalación como PWA -->
+<link rel="manifest" id="pwa-manifest">
+
+<!-- Tailwind CDN (utilidades) -->
+<script src="https://cdn.tailwindcss.com"></script>
+<!-- Chart.js CDN -->
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+<!-- Firebase SDK (compat, vía CDN, sin build) -->
+<script src="https://www.gstatic.com/firebasejs/10.13.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore-compat.js"></script>
+
+<!-- Tipografías: Fraunces (display/ledger), Inter (cuerpo), IBM Plex Mono (cifras) -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+
+<style>
+  :root{
+    --paper:#F1EEE3;
+    --paper-alt:#E7E2D0;
+    --ink:#232A20;
+    --ink-soft:#6B6858;
+    --brand:#10574B;
+    --brand-dark:#0B3D34;
+    --gold:#B4863A;
+    --paid:#2E7D53;
+    --paid-bg:#E2F0E6;
+    --pending:#A8402F;
+    --pending-bg:#F6E4DE;
+    --surface:#FFFDF8;
+    --border:#D9D2BC;
+  }
+  *{ -webkit-tap-highlight-color: transparent; }
+  html,body{ background:var(--paper); color:var(--ink); }
+  body{
+    font-family:'Inter',system-ui,sans-serif;
+    background-image:
+      radial-gradient(circle at 1px 1px, rgba(35,42,32,0.05) 1px, transparent 0);
+    background-size: 22px 22px;
+  }
+  .font-display{ font-family:'Fraunces','Georgia',serif; }
+  .font-mono{ font-family:'IBM Plex Mono', monospace; }
+
+  /* Encabezado tipo lomo de libro contable */
+  .ledger-header{
+    background: linear-gradient(180deg, var(--brand) 0%, var(--brand-dark) 100%);
+    color:#F1EEE3;
+    border-bottom: 6px double rgba(241,238,227,0.35);
+  }
+
+  /* Pestañas tipo carpeta manila */
+  .ledger-tab{
+    position:relative;
+    font-family:'Fraunces',serif;
+    font-weight:600;
+    letter-spacing:.02em;
+    border:1px solid var(--border);
+    border-bottom:none;
+    background:var(--paper-alt);
+    color:var(--ink-soft);
+    transition: transform .15s ease, background .15s ease, color .15s ease;
+    top:2px;
+  }
+  .ledger-tab[aria-selected="true"]{
+    background:var(--surface);
+    color:var(--brand-dark);
+    top:0;
+    transform: translateY(-2px);
+    box-shadow: 0 -2px 0 var(--gold) inset;
+  }
+  .ledger-tab:focus-visible{ outline:3px solid var(--gold); outline-offset:2px; }
+
+  .paper-card{
+    background:var(--surface);
+    border:1px solid var(--border);
+    box-shadow: 0 1px 0 rgba(35,42,32,0.04), 0 8px 20px -12px rgba(35,42,32,0.25);
+  }
+
+  /* Sello rotado tipo caucho, para PAGADO / PENDIENTE */
+  .stamp{
+    display:inline-flex; align-items:center; gap:.35rem;
+    font-family:'Fraunces',serif; font-weight:700; letter-spacing:.08em;
+    text-transform:uppercase; font-size:.7rem;
+    padding:.28rem .6rem; border-radius:.3rem;
+    border:2px solid currentColor;
+    transform: rotate(-2deg);
+    position:relative;
+  }
+  .stamp::after{
+    content:""; position:absolute; inset:2px;
+    border:1px dashed currentColor; border-radius:.2rem; opacity:.55;
+  }
+  .stamp-paid{ color:var(--paid); background:var(--paid-bg); }
+  .stamp-pending{ color:var(--pending); background:var(--pending-bg); }
+
+  /* Divisor tipo talón de recibo perforado */
+  .tear-divider{
+    border:none; height:0; border-top:2px dashed var(--border);
+    margin: 1.5rem 0;
+  }
+
+  .brand-btn{
+    background:var(--brand); color:#F7F5EC;
+    font-weight:600; letter-spacing:.01em;
+    transition: background .15s ease, transform .1s ease;
+  }
+  .brand-btn:hover{ background:var(--brand-dark); }
+  .brand-btn:active{ transform: translateY(1px); }
+  .brand-btn:focus-visible, a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible{
+    outline:3px solid var(--gold); outline-offset:2px;
+  }
+
+  .ghost-btn{
+    border:1px solid var(--border); color:var(--ink-soft); background:transparent;
+    transition: background .15s ease, color .15s ease;
+  }
+  .ghost-btn:hover{ background:var(--paper-alt); color:var(--ink); }
+
+  input, select, textarea{
+    background:var(--surface); border:1px solid var(--border); color:var(--ink);
+  }
+  input::placeholder, textarea::placeholder{ color:#A6A08C; }
+
+  .stat-figure{ font-family:'IBM Plex Mono', monospace; font-variant-numeric: tabular-nums; }
+
+  .corner-fold{
+    position:relative; overflow:hidden;
+  }
+  .corner-fold::before{
+    content:""; position:absolute; top:0; right:0;
+    border-width: 0 22px 22px 0; border-style:solid;
+    border-color: transparent var(--paper) transparent transparent;
+    filter: drop-shadow(-1px 1px 1px rgba(0,0,0,0.12));
+  }
+
+  .status-dot{ width:.5rem; height:.5rem; border-radius:9999px; display:inline-block; }
+
+  ::-webkit-scrollbar{ height:8px; width:8px; }
+  ::-webkit-scrollbar-thumb{ background:var(--border); border-radius:4px; }
+
+  @media (prefers-reduced-motion: reduce){
+    *{ animation-duration:0.001ms !important; transition-duration:0.001ms !important; }
+  }
+
+  .tab-panel[hidden]{ display:none; }
+
+  .config-banner{
+    background:#FBF1D9; border:1px solid #E3C978; color:#6B4E14;
+  }
+</style>
+</head>
+<body class="min-h-screen pb-16">
+
+  <!-- ===================== HEADER ===================== -->
+  <header class="ledger-header">
+    <div class="max-w-5xl mx-auto px-4 sm:px-6 py-5 flex items-center justify-between gap-4">
+      <div>
+        <h1 class="font-display text-2xl sm:text-3xl tracking-tight">Libro Mayor</h1>
+        <p class="text-xs sm:text-sm text-white/70 font-mono" id="clock">—</p>
+      </div>
+      <div class="flex items-center gap-3">
+        <label class="sr-only" for="currency">Moneda</label>
+        <select id="currency" class="rounded-md text-sm px-2 py-1.5 border-white/20 bg-white/10 text-white font-mono">
+          <option value="USD">$ USD</option>
+          <option value="EUR">€ EUR</option>
+        </select>
+        <span class="hidden sm:flex items-center gap-2 text-xs font-mono text-white/80">
+          <span id="conn-dot" class="status-dot bg-yellow-300"></span>
+          <span id="conn-label">Verificando…</span>
+        </span>
+      </div>
+    </div>
+  </header>
+
+  <div id="config-banner" class="config-banner px-4 sm:px-6 py-3 text-sm hidden">
+    <div class="max-w-5xl mx-auto flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4">
+      <span class="font-semibold">Modo demo (local):</span>
+      <span>Aún no configuraste Firebase, así que los datos se guardan solo en este dispositivo (localStorage). Sigue la guía al final de este archivo para activar la sincronización entre PC y móvil.</span>
+    </div>
+  </div>
+
+  <!-- ===================== NAV / TABS ===================== -->
+  <nav class="max-w-5xl mx-auto px-4 sm:px-6 pt-6" aria-label="Secciones">
+    <div class="flex gap-1" role="tablist">
+      <button class="ledger-tab px-4 sm:px-5 py-2.5 rounded-t-lg text-sm sm:text-base" role="tab" id="tab-dash" aria-selected="true" aria-controls="panel-dash">Panorama</button>
+      <button class="ledger-tab px-4 sm:px-5 py-2.5 rounded-t-lg text-sm sm:text-base" role="tab" id="tab-rent" aria-selected="false" aria-controls="panel-rent">Alquileres</button>
+      <button class="ledger-tab px-4 sm:px-5 py-2.5 rounded-t-lg text-sm sm:text-base" role="tab" id="tab-exp" aria-selected="false" aria-controls="panel-exp">Egresos</button>
+    </div>
+  </nav>
+
+  <main class="max-w-5xl mx-auto px-4 sm:px-6 pb-4">
+    <div class="paper-card rounded-b-xl rounded-tr-xl p-4 sm:p-6">
+
+      <!-- ===================== PANEL: DASHBOARD ===================== -->
+      <section id="panel-dash" class="tab-panel" role="tabpanel" aria-labelledby="tab-dash">
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div class="paper-card corner-fold rounded-lg p-4">
+            <p class="text-xs uppercase tracking-wider text-[var(--ink-soft)]">Total ingresos</p>
+            <p class="stat-figure text-2xl sm:text-3xl mt-1" style="color:var(--paid)" id="stat-ingresos">$0.00</p>
+            <p class="text-xs text-[var(--ink-soft)] mt-1">Alquileres al día</p>
+          </div>
+          <div class="paper-card corner-fold rounded-lg p-4">
+            <p class="text-xs uppercase tracking-wider text-[var(--ink-soft)]">Total egresos</p>
+            <p class="stat-figure text-2xl sm:text-3xl mt-1" style="color:var(--pending)" id="stat-egresos">$0.00</p>
+            <p class="text-xs text-[var(--ink-soft)] mt-1">Gastos registrados</p>
+          </div>
+          <div class="paper-card corner-fold rounded-lg p-4">
+            <p class="text-xs uppercase tracking-wider text-[var(--ink-soft)]">Balance</p>
+            <p class="stat-figure text-2xl sm:text-3xl mt-1" id="stat-balance" style="color:var(--brand-dark)">$0.00</p>
+            <p class="text-xs text-[var(--ink-soft)] mt-1" id="stat-updated">Actualizado —</p>
+          </div>
+        </div>
+
+        <hr class="tear-divider">
+
+        <div class="grid grid-cols-1 lg:grid-cols-5 gap-6">
+          <div class="lg:col-span-2 paper-card rounded-lg p-4">
+            <h2 class="font-display text-lg mb-3">Ingresos vs. Egresos</h2>
+            <div class="relative" style="height:240px">
+              <canvas id="chart-dona"></canvas>
+            </div>
+          </div>
+          <div class="lg:col-span-3 paper-card rounded-lg p-4">
+            <h2 class="font-display text-lg mb-3">Balance histórico (últimos 6 meses)</h2>
+            <div class="relative" style="height:240px">
+              <canvas id="chart-historial"></canvas>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===================== PANEL: ALQUILERES ===================== -->
+      <section id="panel-rent" class="tab-panel" role="tabpanel" aria-labelledby="tab-rent" hidden>
+        <h2 class="font-display text-xl mb-4">Alquileres por cobrar</h2>
+
+        <form id="form-tenant" class="grid grid-cols-1 sm:grid-cols-[1fr_160px_auto] gap-3 mb-6">
+          <div>
+            <label class="block text-xs uppercase tracking-wide text-[var(--ink-soft)] mb-1" for="tenant-name">Inquilino / propiedad</label>
+            <input id="tenant-name" required placeholder="Ej: Piso Calle Mayor 4" class="w-full rounded-md px-3 py-2 text-sm">
+          </div>
+          <div>
+            <label class="block text-xs uppercase tracking-wide text-[var(--ink-soft)] mb-1" for="tenant-amount">Monto</label>
+            <input id="tenant-amount" type="number" min="0" step="0.01" required placeholder="0.00" class="w-full rounded-md px-3 py-2 text-sm font-mono">
+          </div>
+          <div class="flex items-end">
+            <button type="submit" class="brand-btn w-full sm:w-auto rounded-md px-4 py-2 text-sm">Agregar</button>
+          </div>
+        </form>
+
+        <div id="tenant-list" class="grid grid-cols-1 sm:grid-cols-2 gap-3"></div>
+        <p id="tenant-empty" class="text-sm text-[var(--ink-soft)] italic hidden">Todavía no agregaste inquilinos o propiedades.</p>
+      </section>
+
+      <!-- ===================== PANEL: EGRESOS ===================== -->
+      <section id="panel-exp" class="tab-panel" role="tabpanel" aria-labelledby="tab-exp" hidden>
+        <h2 class="font-display text-xl mb-4">Registro de egresos</h2>
+
+        <form id="form-expense" class="grid grid-cols-1 sm:grid-cols-[160px_1fr_auto] gap-3 mb-6">
+          <div>
+            <label class="block text-xs uppercase tracking-wide text-[var(--ink-soft)] mb-1" for="expense-amount">Monto</label>
+            <input id="expense-amount" type="number" min="0" step="0.01" required placeholder="0.00" class="w-full rounded-md px-3 py-2 text-sm font-mono">
+          </div>
+          <div>
+            <label class="block text-xs uppercase tracking-wide text-[var(--ink-soft)] mb-1" for="expense-note">Nota (obligatoria: en qué y cuándo)</label>
+            <input id="expense-note" required placeholder="Ej: Reparación caldera, 12/08" class="w-full rounded-md px-3 py-2 text-sm">
+          </div>
+          <div class="flex items-end">
+            <button type="submit" class="brand-btn w-full sm:w-auto rounded-md px-4 py-2 text-sm">Registrar</button>
+          </div>
+        </form>
+
+        <ol id="expense-list" class="space-y-2"></ol>
+        <p id="expense-empty" class="text-sm text-[var(--ink-soft)] italic hidden">Todavía no registraste egresos.</p>
+      </section>
+
+    </div>
+
+    <p class="text-center text-xs text-[var(--ink-soft)] mt-6 font-mono">Sincronizado con Firebase Firestore · datos con estampa de fecha y hora</p>
+  </main>
+
+<script>
+/* =========================================================================
+   1) CONFIGURACIÓN DE FIREBASE
+   Reemplaza estos valores por los de tu propio proyecto (ver guía al final).
+   Mientras dejes "TU_API_KEY_AQUI", la app funciona en MODO DEMO LOCAL
+   (localStorage) para que puedas probarla sin configurar nada todavía.
+   ========================================================================= */
+const firebaseConfig = {
+  apiKey: "AIzaSyA1Y4Io4csxGiIOQzv6as8aHDRwJgD0c8c",
+  authDomain: "libro-mayor-finanzas-4d9f5.firebaseapp.com",
+  projectId: "libro-mayor-finanzas-4d9f5",
+  storageBucket: "libro-mayor-finanzas-4d9f5.firebasestorage.app",
+  messagingSenderId: "983803759304",
+  appId: "1:983803759304:web:b90165b6dc72bde0eef3fd"
+};
+
+const IS_CONFIGURED = firebaseConfig.apiKey && !firebaseConfig.apiKey.includes("TU_");
+
+/* =========================================================================
+   2) ESTADO Y CAPA DE DATOS (Firestore si está configurado, si no localStorage)
+   ========================================================================= */
+let db = null;
+let tenants = [];
+let expenses = [];
+const listeners = { tenants: null, expenses: null };
+
+function nowMs(){ return Date.now(); }
+
+function loadLocal(key){
+  try { return JSON.parse(localStorage.getItem(key) || "[]"); } catch(e){ return []; }
+}
+function saveLocal(key, val){ localStorage.setItem(key, JSON.stringify(val)); }
+
+function setConnStatus(state, label){
+  const dot = document.getElementById('conn-dot');
+  const lbl = document.getElementById('conn-label');
+  dot.className = 'status-dot ' + (state === 'ok' ? 'bg-emerald-400' : state === 'error' ? 'bg-red-400' : 'bg-yellow-300');
+  lbl.textContent = label;
+}
+
+function initData(){
+  const banner = document.getElementById('config-banner');
+  if (!IS_CONFIGURED){
+    banner.classList.remove('hidden');
+    setConnStatus('local', 'Modo demo local');
+    tenants = loadLocal('libroMayor_tenants');
+    expenses = loadLocal('libroMayor_expenses');
+    renderAll();
+    return;
+  }
+
+  try {
+    firebase.initializeApp(firebaseConfig);
+    db = firebase.firestore();
+    db.enablePersistence({ synchronizeTabs: true }).catch(()=>{ /* persistencia offline no disponible en este navegador, se ignora */ });
+
+    setConnStatus('ok', 'Sincronizado');
+
+    listeners.tenants = db.collection('tenants').orderBy('updatedAt', 'desc')
+      .onSnapshot(snap => {
+        tenants = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+        renderAll();
+      }, err => { console.error(err); setConnStatus('error', 'Error de conexión'); });
+
+    listeners.expenses = db.collection('expenses').orderBy('createdAt', 'desc')
+      .onSnapshot(snap => {
+        expenses = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+        renderAll();
+      }, err => { console.error(err); setConnStatus('error', 'Error de conexión'); });
+
+  } catch(e){
+    console.error('Firebase no se pudo inicializar:', e);
+    banner.classList.remove('hidden');
+    banner.querySelector('span:last-child').textContent = 'No se pudo conectar con Firebase. Revisa tu configuración. Trabajando en modo local mientras tanto.';
+    setConnStatus('error', 'Sin conexión a Firebase');
+    tenants = loadLocal('libroMayor_tenants');
+    expenses = loadLocal('libroMayor_expenses');
+    renderAll();
+  }
+}
+
+async function addTenant(name, amount){
+  const record = { name, amount, status: 'pending', updatedAt: nowMs() };
+  if (IS_CONFIGURED && db){
+    await db.collection('tenants').add({
+      ...record,
+      updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+    });
+  } else {
+    record.id = 'local_' + nowMs() + Math.random().toString(16).slice(2);
+    tenants.unshift(record);
+    saveLocal('libroMayor_tenants', tenants);
+    renderAll();
+  }
+}
+
+async function deleteTenant(id){
+  if (IS_CONFIGURED && db){
+    await db.collection('tenants').doc(id).delete();
+  } else {
+    tenants = tenants.filter(t => t.id !== id);
+    saveLocal('libroMayor_tenants', tenants);
+    renderAll();
+  }
+}
+
+async function toggleTenantStatus(id){
+  const t = tenants.find(x => x.id === id);
+  if (!t) return;
+  const newStatus = t.status === 'paid' ? 'pending' : 'paid';
+  if (IS_CONFIGURED && db){
+    await db.collection('tenants').doc(id).update({
+      status: newStatus,
+      updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+    });
+  } else {
+    t.status = newStatus;
+    t.updatedAt = nowMs();
+    saveLocal('libroMayor_tenants', tenants);
+    renderAll();
+  }
+}
+
+async function addExpense(amount, note){
+  const record = { amount, note, createdAt: nowMs() };
+  if (IS_CONFIGURED && db){
+    await db.collection('expenses').add({
+      ...record,
+      createdAt: firebase.firestore.FieldValue.serverTimestamp()
+    });
+  } else {
+    record.id = 'local_' + nowMs() + Math.random().toString(16).slice(2);
+    expenses.unshift(record);
+    saveLocal('libroMayor_expenses', expenses);
+    renderAll();
+  }
+}
+
+async function deleteExpense(id){
+  if (IS_CONFIGURED && db){
+    await db.collection('expenses').doc(id).delete();
+  } else {
+    expenses = expenses.filter(e => e.id !== id);
+    saveLocal('libroMayor_expenses', expenses);
+    renderAll();
+  }
+}
+
+/* =========================================================================
+   3) UTILIDADES DE FORMATO
+   ========================================================================= */
+function toDate(v){
+  if (!v) return null;
+  if (v.toDate) return v.toDate();          // Firestore Timestamp
+  if (typeof v === 'number') return new Date(v);
+  return new Date(v);
+}
+function fmtDateTime(v){
+  const d = toDate(v);
+  if (!d) return '—';
+  return d.toLocaleString('es-ES', { day:'2-digit', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit' });
+}
+function currentCurrency(){
+  return document.getElementById('currency').value || 'USD';
+}
+function fmtMoney(n){
+  const cur = currentCurrency();
+  try {
+    return new Intl.NumberFormat('es-ES', { style:'currency', currency: cur, minimumFractionDigits:2 }).format(n || 0);
+  } catch(e){
+    return (cur === 'EUR' ? '€' : '$') + Number(n||0).toFixed(2);
+  }
+}
+
+/* =========================================================================
+   4) RENDER
+   ========================================================================= */
+function renderAll(){
+  renderStats();
+  renderTenants();
+  renderExpenses();
+  renderCharts();
+}
+
+function renderStats(){
+  const ingresos = tenants.filter(t => t.status === 'paid').reduce((s,t)=> s + Number(t.amount||0), 0);
+  const egresos = expenses.reduce((s,e)=> s + Number(e.amount||0), 0);
+  document.getElementById('stat-ingresos').textContent = fmtMoney(ingresos);
+  document.getElementById('stat-egresos').textContent = fmtMoney(egresos);
+  document.getElementById('stat-balance').textContent = fmtMoney(ingresos - egresos);
+  document.getElementById('stat-updated').textContent = 'Actualizado ' + new Date().toLocaleTimeString('es-ES', { hour:'2-digit', minute:'2-digit' });
+}
+
+function renderTenants(){
+  const list = document.getElementById('tenant-list');
+  const empty = document.getElementById('tenant-empty');
+  list.innerHTML = '';
+  if (!tenants.length){ empty.classList.remove('hidden'); return; }
+  empty.classList.add('hidden');
+
+  tenants.forEach(t => {
+    const isPaid = t.status === 'paid';
+    const card = document.createElement('div');
+    card.className = 'paper-card rounded-lg p-4 flex flex-col gap-2';
+    card.innerHTML = `
+      <div class="flex items-start justify-between gap-2">
+        <div>
+          <p class="font-display font-semibold text-base">${escapeHtml(t.name)}</p>
+          <p class="stat-figure text-sm text-[var(--ink-soft)]">${fmtMoney(t.amount)}</p>
+        </div>
+        <span class="stamp ${isPaid ? 'stamp-paid' : 'stamp-pending'}">${isPaid ? 'Pagado' : 'Pendiente'}</span>
+      </div>
+      <p class="text-xs text-[var(--ink-soft)] font-mono">Últ. actualización: ${fmtDateTime(t.updatedAt)}</p>
+      <div class="flex items-center gap-2 mt-1">
+        <button data-id="${t.id}" class="toggle-btn ghost-btn rounded-md px-3 py-1.5 text-xs font-medium">
+          Marcar como ${isPaid ? 'pendiente' : 'pagado'}
+        </button>
+        <button data-id="${t.id}" data-name="${escapeHtml(t.name)}" class="delete-tenant-btn text-xs font-medium px-2 py-1.5 rounded-md" style="color:var(--pending)" title="Eliminar">
+          Eliminar
+        </button>
+      </div>
+    `;
+    list.appendChild(card);
+  });
+
+  list.querySelectorAll('.toggle-btn').forEach(btn => {
+    btn.addEventListener('click', () => toggleTenantStatus(btn.dataset.id));
+  });
+  list.querySelectorAll('.delete-tenant-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      if (confirm(`¿Eliminar "${btn.dataset.name}"? Esta acción no se puede deshacer.`)){
+        deleteTenant(btn.dataset.id);
+      }
+    });
+  });
+}
+
+function renderExpenses(){
+  const list = document.getElementById('expense-list');
+  const empty = document.getElementById('expense-empty');
+  list.innerHTML = '';
+  if (!expenses.length){ empty.classList.remove('hidden'); return; }
+  empty.classList.add('hidden');
+
+  expenses.forEach(e => {
+    const li = document.createElement('li');
+    li.className = 'paper-card rounded-lg p-3 flex items-center justify-between gap-3';
+    li.innerHTML = `
+      <div class="min-w-0">
+        <p class="text-sm truncate">${escapeHtml(e.note)}</p>
+        <p class="text-xs text-[var(--ink-soft)] font-mono">${fmtDateTime(e.createdAt)}</p>
+      </div>
+      <div class="flex items-center gap-3 shrink-0">
+        <p class="stat-figure text-sm" style="color:var(--pending)">-${fmtMoney(e.amount)}</p>
+        <button data-id="${e.id}" class="delete-expense-btn text-xs font-medium px-2 py-1.5 rounded-md ghost-btn" title="Eliminar">
+          Eliminar
+        </button>
+      </div>
+    `;
+    list.appendChild(li);
+  });
+
+  list.querySelectorAll('.delete-expense-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      if (confirm('¿Eliminar este egreso? Esta acción no se puede deshacer.')){
+        deleteExpense(btn.dataset.id);
+      }
+    });
+  });
+}
+
+function escapeHtml(str){
+  const div = document.createElement('div');
+  div.textContent = str ?? '';
+  return div.innerHTML;
+}
+
+/* =========================================================================
+   5) GRÁFICOS
+   ========================================================================= */
+let donaChart, historialChart;
+
+function renderCharts(){
+  const ingresos = tenants.filter(t => t.status === 'paid').reduce((s,t)=> s + Number(t.amount||0), 0);
+  const egresos = expenses.reduce((s,e)=> s + Number(e.amount||0), 0);
+
+  // --- Doughnut ---
+  const donaCtx = document.getElementById('chart-dona');
+  const donaData = {
+    labels: ['Ingresos', 'Egresos'],
+    datasets: [{
+      data: [ingresos, egresos],
+      backgroundColor: ['#2E7D53', '#A8402F'],
+      borderColor: '#FFFDF8',
+      borderWidth: 2
+    }]
+  };
+  if (donaChart){ donaChart.data = donaData; donaChart.update(); }
+  else {
+    donaChart = new Chart(donaCtx, {
+      type: 'doughnut',
+      data: donaData,
+      options: {
+        responsive:true, maintainAspectRatio:false,
+        plugins:{ legend:{ position:'bottom', labels:{ font:{ family:'Inter' } } } },
+        cutout:'62%'
+      }
+    });
+  }
+
+  // --- Historial (últimos 6 meses) ---
+  const months = [];
+  const now = new Date();
+  for (let i=5; i>=0; i--){
+    const d = new Date(now.getFullYear(), now.getMonth()-i, 1);
+    months.push({ key: d.getFullYear()+'-'+d.getMonth(), label: d.toLocaleDateString('es-ES', { month:'short', year:'2-digit' }), ingresos:0, egresos:0 });
+  }
+  const findMonth = (date) => {
+    const d = toDate(date); if (!d) return null;
+    return months.find(m => m.key === d.getFullYear()+'-'+d.getMonth());
+  };
+  tenants.filter(t => t.status === 'paid').forEach(t => {
+    const m = findMonth(t.updatedAt); if (m) m.ingresos += Number(t.amount||0);
+  });
+  expenses.forEach(e => {
+    const m = findMonth(e.createdAt); if (m) m.egresos += Number(e.amount||0);
+  });
+
+  const histCtx = document.getElementById('chart-historial');
+  const histData = {
+    labels: months.map(m => m.label),
+    datasets: [
+      { label:'Ingresos', data: months.map(m=>m.ingresos), backgroundColor:'#2E7D53' },
+      { label:'Egresos', data: months.map(m=>m.egresos), backgroundColor:'#A8402F' }
+    ]
+  };
+  if (historialChart){ historialChart.data = histData; historialChart.update(); }
+  else {
+    historialChart = new Chart(histCtx, {
+      type: 'bar',
+      data: histData,
+      options: {
+        responsive:true, maintainAspectRatio:false,
+        scales:{ y:{ beginAtZero:true, ticks:{ font:{ family:'IBM Plex Mono', size:10 } } }, x:{ ticks:{ font:{ family:'Inter' } } } },
+        plugins:{ legend:{ position:'bottom', labels:{ font:{ family:'Inter' } } } }
+      }
+    });
+  }
+}
+
+/* =========================================================================
+   6) EVENTOS
+   ========================================================================= */
+document.getElementById('form-tenant').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const name = document.getElementById('tenant-name').value.trim();
+  const amount = parseFloat(document.getElementById('tenant-amount').value);
+  if (!name || isNaN(amount)) return;
+  addTenant(name, amount);
+  e.target.reset();
+});
+
+document.getElementById('form-expense').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const amount = parseFloat(document.getElementById('expense-amount').value);
+  const note = document.getElementById('expense-note').value.trim();
+  if (isNaN(amount) || !note) return;
+  addExpense(amount, note);
+  e.target.reset();
+});
+
+document.getElementById('currency').addEventListener('change', renderAll);
+
+// Tabs
+const tabs = [
+  { btn: 'tab-dash', panel: 'panel-dash' },
+  { btn: 'tab-rent', panel: 'panel-rent' },
+  { btn: 'tab-exp', panel: 'panel-exp' }
+];
+tabs.forEach(({btn, panel}) => {
+  document.getElementById(btn).addEventListener('click', () => {
+    tabs.forEach(t => {
+      document.getElementById(t.btn).setAttribute('aria-selected', t.btn === btn ? 'true' : 'false');
+      document.getElementById(t.panel).hidden = t.panel !== panel;
+    });
+  });
+});
+
+// Reloj en vivo (estampa de fecha/hora del encabezado)
+function tickClock(){
+  document.getElementById('clock').textContent = new Date().toLocaleString('es-ES', {
+    weekday:'long', day:'2-digit', month:'long', year:'numeric', hour:'2-digit', minute:'2-digit', second:'2-digit'
+  });
+}
+setInterval(tickClock, 1000);
+tickClock();
+
+/* =========================================================================
+   7) PWA: manifest embebido + service worker embebido (vía Blob)
+   ========================================================================= */
+const manifest = {
+  name: "Libro Mayor - Alquileres y Finanzas",
+  short_name: "Libro Mayor",
+  start_url: ".",
+  display: "standalone",
+  background_color: "#F1EEE3",
+  theme_color: "#10574B",
+  icons: [{
+    src: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' fill='%2310574B'/%3E%3Ctext x='50' y='63' font-size='46' text-anchor='middle' fill='%23F1EEE3' font-family='Georgia,serif'%3E%24%3C/text%3E%3C/svg%3E",
+    sizes: "192x192",
+    type: "image/svg+xml"
+  }]
+};
+document.getElementById('pwa-manifest').setAttribute(
+  'href',
+  'data:application/manifest+json,' + encodeURIComponent(JSON.stringify(manifest))
+);
+
+const SW_SOURCE = `
+  const CACHE = 'libro-mayor-v1';
+  self.addEventListener('install', (e) => { self.skipWaiting(); });
+  self.addEventListener('activate', (e) => { self.clients.claim(); });
+  self.addEventListener('fetch', (e) => {
+    if (e.request.method !== 'GET') return;
+    e.respondWith(
+      caches.open(CACHE).then(async (cache) => {
+        const cached = await cache.match(e.request);
+        if (cached) return cached;
+        try {
+          const res = await fetch(e.request);
+          if (res && res.status === 200 && e.request.url.startsWith(self.location.origin)) {
+            cache.put(e.request, res.clone());
+          }
+          return res;
+        } catch (err) {
+          return cached || Response.error();
+        }
+      })
+    );
+  });
+`;
+if ('serviceWorker' in navigator){
+  try {
+    const blob = new Blob([SW_SOURCE], { type: 'application/javascript' });
+    const swUrl = URL.createObjectURL(blob);
+    navigator.serviceWorker.register(swUrl).catch(err => console.warn('Service worker no registrado:', err));
+  } catch(e){ console.warn('Service worker no disponible:', e); }
+}
+
+/* =========================================================================
+   8) ARRANQUE
+   ========================================================================= */
+initData();
+</script>
+</body>
+</html>
